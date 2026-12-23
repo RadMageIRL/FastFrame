@@ -112,7 +112,7 @@ export default async function (t) {
   const fonts = await run(`
     await addFontFile(new File([await (await fetch('assets/fonts/JetBrainsMono-Regular.ttf')).arrayBuffer()], 'Kept Font.ttf'));
     const names = async () => ((await idb.get('fonts')) || []).map(f => f.family), out = [await names()];
-    $('#save-settings').click(); await wait(300); out.push(await names()); $('#save-settings').click(); await wait(300); out.push(await names()); return out;
+    $('#save-settings').click(); await until(async () => !(await names()).length); out.push(await names()); $('#save-settings').click(); await until(async () => (await names()).length); out.push(await names()); return out;
   `);
   t.equal(fonts, [['Kept Font'], [], ['Kept Font']], 'loaded fonts are stored again when Save locally is turned back on');
 }
