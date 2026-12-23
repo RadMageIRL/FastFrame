@@ -1,0 +1,5 @@
+# The model files are checked against their SHA-256 before use, so git must never touch a byte of them.
+assets/models/*.js -text
+assets/models/*.mjs -text
+*.wasm binary
+*.tflite binary
