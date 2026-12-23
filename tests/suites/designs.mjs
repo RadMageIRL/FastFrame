@@ -132,7 +132,7 @@ export default async function (t) {
     await openDesignById(id); await saveToLibraryNow();
     out.stays = [state.designId === id, state.design.layers.filter(isText).map(l => l.text).join(), $('#toast').textContent.includes('could not be read'), await stored()];
     fails = 0; await openDesignById(id); persist(); await wait(200); fails = 99; state.bgImage = null; state.frameBlob = null;
-    await restore(); await saveToLibraryNow(); out.restored = [state.designId === id, await stored()];
+    await restore(); await saveToLibraryNow(); out.restored = [state.designId === id, await stored(), guest];   // the page has the storage already, so it is no guest
     window.createImageBitmap = decode;
     await newDesign(); await wait(200); const get = idb.get; idb.get = key => String(key).startsWith('design:') ? Promise.resolve(undefined) : get.call(idb, key);
     await loadStoredAssets(); await wait(200); idb.get = get; out.pictureKept = !!(await idb.get('asset:' + asset));
@@ -142,6 +142,6 @@ export default async function (t) {
     out.ownCopy = state.frameBlob !== kept && state.frameBlob.size === kept.size;   // WebKit cannot store a picture again once its entry is rewritten
     return out;
   `);
-  t.equal(unread, { secondWind: [true, true], stays: [false, 'OPEN NOW', true, [true, 'WITH PICTURE']], restored: [false, [true, 'WITH PICTURE']], pictureKept: true, readAgain: true, ownCopy: true },
+  t.equal(unread, { secondWind: [true, true], stays: [false, 'OPEN NOW', true, [true, 'WITH PICTURE']], restored: [false, [true, 'WITH PICTURE'], false], pictureKept: true, readAgain: true, ownCopy: true },
     'a stored design that cannot be read is tried again, and otherwise left whole while the open one stays');
 }
