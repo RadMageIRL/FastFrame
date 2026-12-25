@@ -146,7 +146,8 @@ screenshots themselves are in `assets/re-moct/`.
   share one dimmed backdrop, so they never darken each other.
 - Image layers: add a logo, a cutout of yourself, a screenshot or a sticker
   with + Image, or paste or drop it on the canvas (when there is no frame yet,
-  it becomes the frame instead; the source panel always sets the frame). Images
+  it becomes the frame instead, also with text or a template already there; the
+  source panel always sets the frame). Images
   scale from their corners without stretching, crop from their side handles
   (or the Crop sliders), flip left to right or top to bottom, and take corner
   radius, opacity, a drop shadow, and an outline that follows a transparent
@@ -157,8 +158,12 @@ screenshots themselves are in `assets/re-moct/`.
   another stays in front. The text stays an ordinary layer you can click, drag
   and edit, and the effect follows the frame's zoom, position, tone, blur and
   darkening. A new frame needs a new subject: the person is looked for again by
-  itself once you have used the model, an object you click again. Clear
-  subjects work best; see [Limits](#limits-of-the-subject-models).
+  itself in every photo or captured frame once you have used the model, an
+  object you click again. The line under the switch says where things stand:
+  looking, nobody found, the model could not run, or no frame yet. Only the
+  frame has a subject: for a picture that is an image layer, Use the image as
+  the frame makes it the frame. Clear subjects work best; see
+  [Limits](#limits-of-the-subject-models).
 - Background removal: Cut out the person puts the person in the frame on
   their own layer, exactly over the frame (with the frame's tone), to outline,
   move or restyle. Remove background does the same for an image layer. It

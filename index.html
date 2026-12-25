@@ -758,6 +758,9 @@
                 <button class="button small" id="subject-person" title="Find the person or people in the photo">Find the person</button>
                 <button class="button small" id="subject-object" title="Click any object in the photo to use it as the subject">Click an object</button>
               </div>
+              <div class="control-row fill" id="behind-noframe" hidden>
+                <button class="button small" id="image-to-frame">Use the image as the frame</button>
+              </div>
               <div class="help" id="behind-status" role="status"></div>
             </div>
           </details>
@@ -1293,6 +1296,7 @@
     frameBlob: null,
     frameMeta: null,
     frameId: null,       // which frame is up, for undo (see frameStore)
+    subjectNote: null,   // what the last look for a subject came to, and for which frame (see noteSubject)
     zoom: 'fit',         // how the canvas is shown: scaled to fit, or a fraction of its real pixel size
     palette: [],
     presets: [],
@@ -3219,18 +3223,27 @@
     const blob = await new Promise(resolve => c.toBlob(resolve, 'image/png'));
     return { blob, img: await createImageBitmap(blob) };
   }
+  // Pictures come up in the order they were asked for: one that takes long to read must not land on a later one.
+  const frameTurn = { asked: 0, landed: 0 };
   // fresh: false when a design file brings the frame, and with it everything that belongs on it.
+  // Answers false when a later picture was up first, so that this one was not used.
   async function setBackgroundBlob(blob, meta = {}, fresh = true) {
+    const turn = ++frameTurn.asked;
     let img = await decodeImage(blob);
     if (!(img instanceof ImageBitmap)) ({ blob, img } = await asBitmap(img));
-    const subject = state.design.subject, first = !state.bgImage;
-    // The subject was found in the frame that is going away.
+    if (turn < frameTurn.landed) return false;
+    frameTurn.landed = turn;
+    // The subject was found in the frame that is going away. An object has to be clicked again in the new
+    // one, and that holds until it is clicked or the person is asked for, however many frames come meanwhile.
+    const subject = state.design.subject, last = subjectNote();
+    const object = subject?.kind === 'object' || (!subject && last?.kind === 'replaced' && last.was === 'object');
     state.design.subject = null;
     state.bgImage = img;
     state.frameBlob = blob;
     state.frameMeta = meta;
     state.palette = extractPalette(img);
     holdFrame(img, blob, meta);
+    state.subjectNote = fresh && (subject || object) ? { frame: state.frameId, kind: 'replaced', was: object ? 'object' : 'person' } : null;
     if (state.design.size === 'frame' && (state.design.width !== img.width || state.design.height !== img.height)) setDesignSize('frame');
     if (state.saveSettings) idb.set('frame', { blob, meta });
     saveToLibrarySoon();
@@ -3238,9 +3251,10 @@
     refreshAll();
     // A new frame is an undo step of its own, so a wrong capture is one Ctrl+Z away.
     commit();
-    // Text that stood behind a person goes behind the person in the new frame too, and so does text
-    // that was set behind before there was any photo (a template picked first).
-    if (fresh && (subject?.kind === 'person' || first) && state.prefs.cutoutOk && state.design.layers.some(l => l.behind)) findSubjectPerson();
+    // Text set behind goes behind the person in every new frame, whatever became of the last one: a person
+    // found, nobody in it, the model still looking at it, or no frame at all (a template picked first).
+    if (fresh && !object && state.prefs.cutoutOk && state.design.layers.some(l => l.behind)) findSubjectPerson();
+    return true;
   }
   // A handful of dominant colors from the frame, favoring saturated ones: offered as swatches.
   function extractPalette(img) {
@@ -3577,7 +3591,7 @@
     const name = file.name || 'pasted-image.png';
     if (/\.json$/i.test(name) || file.type === 'application/json') { openDesignFile(file); return; }
     if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(name)) {
-      try { await setBackgroundBlob(file, { name }); setStatus(`IMAGE - ${name.toUpperCase()}`); toast('Image set as the background.'); }
+      try { if (await setBackgroundBlob(file, { name })) { setStatus(`IMAGE - ${name.toUpperCase()}`); toast('Image set as the background.'); } }
       catch { toast('That image could not be decoded.'); }
       return;
     }
@@ -3708,8 +3722,7 @@
     c.width = video.videoWidth; c.height = video.videoHeight;
     c.getContext('2d').drawImage(video, 0, 0);
     const blob = await new Promise(resolve => c.toBlob(resolve, 'image/png'));
-    await setBackgroundBlob(blob, { name: source?.name, time });
-    toast(`Captured the frame at ${fmtTime(time)}.`);
+    if (await setBackgroundBlob(blob, { name: source?.name, time })) toast(`Captured the frame at ${fmtTime(time)}.`);
   }
   $('#capture').onclick = captureFrame;
 
@@ -3834,8 +3847,7 @@
     $('#tryon').close();
     video.pause();
     video.currentTime = tile.t;
-    await setBackgroundBlob(blob, { name: state.source?.name, time: tile.t });
-    toast(`Using the frame at ${fmtTime(tile.t)}.`);
+    if (await setBackgroundBlob(blob, { name: state.source?.name, time: tile.t })) toast(`Using the frame at ${fmtTime(tile.t)}.`);
   }
   $('#try-shots').onclick = tryDesignOnShots;
 
@@ -4812,14 +4824,16 @@
   const consentToCutout = button => FROM_DISK ? consentTo(button, 'cutoutOk', 'Choose the model files', PICK_MODELS) : consentTo(button, 'cutoutOk', 'Download the 12 MB person model and go ahead',
     'Finding a person needs a model: about 12 MB from this site, once. Your image stays on this computer. Click again to go ahead.');
   // Finds the person and hands the mask to `use`; null (after saying why) when there is none.
-  async function withPerson(button, source, use) {
+  // `tell` hears how it goes as well: 'working', 'none' or 'failed', with the words that were shown.
+  async function withPerson(button, source, use, tell = () => {}) {
     button.disabled = true;
     try {
-      toast(segmenterPromise ? 'Finding the person...' : 'Loading the person model (first time only)...');
+      const working = segmenterPromise ? 'Finding the person...' : 'Loading the person model (first time only)...';
+      toast(working); tell('working', working);
       const { canvas, coverage } = await personMask(source);
-      if (coverage < 0.005) { toast('No person found in this image.'); return null; }
+      if (coverage < 0.005) { toast('No person found in this image.'); tell('none'); return null; }
       return await use(canvas);
-    } catch (e) { toast(modelTrouble(e, 'person')); return null; }
+    } catch (e) { const why = modelTrouble(e, 'person'); toast(why); tell('failed', why); return null; }
     finally { button.disabled = false; }
   }
   const runCutout = async (button, source, filter) => consentToCutout(button) ? withPerson(button, source, mask => applyMask(source, mask, filter)) : null;
@@ -4904,11 +4918,13 @@
     const l = onFrame ? null : state.design.layers.find(x => x.id === target);
     const source = l ? assets.get(l.asset)?.bitmap : onFrame ? state.bgImage : null, frameId = state.frameId;
     if (!source) return;
+    const tell = target === 'subject' ? (kind, text) => noteSubject(frameId, kind, text) : () => {};
     button.disabled = true;
     try {
-      toast(objectSegmenterPromise ? 'Finding the object...' : 'Loading the object model (first time only)...');
+      const working = objectSegmenterPromise ? 'Finding the object...' : 'Loading the object model (first time only)...';
+      toast(working); tell('working', working);
       const mask = await objectMask(source, point);
-      if (!mask?.box || mask.coverage < 0.0005) { toast('Nothing to cut out there. Try clicking nearer the middle of the object.'); return; }
+      if (!mask?.box || mask.coverage < 0.0005) { toast('Nothing to cut out there. Try clicking nearer the middle of the object.'); tell('nothing'); return; }
       if (target === 'subject') { await setSubject(mask.canvas, 'object', frameId); return; }
       // The cutout is cropped to the object, with a little room for the soft edge.
       const sx = source.width / mask.canvas.width, sy = source.height / mask.canvas.height, m = 4;
@@ -4933,7 +4949,7 @@
         refreshAll(); commit();
         toast('Kept just that object. Undo brings the whole image back.');
       }
-    } catch (e) { toast(modelTrouble(e, 'object')); }
+    } catch (e) { const why = modelTrouble(e, 'object'); toast(why); tell('failed', why); }
     finally { button.disabled = false; }
   }
   $('#cutout-object-frame').onclick = e => { if (!state.bgImage) { toast('Capture or load a frame first.'); return; } startPick(e.currentTarget, 'frame'); };
@@ -4956,6 +4972,17 @@
     const steps = timeline.stack.join('\n'), undoable = [...maskIds].filter(id => !live.has(id) && steps.includes(id)).slice(-12);
     for (const id of [...maskIds]) if (!live.has(id) && !undoable.includes(id)) { maskIds.delete(id); assets.get(id)?.bitmap.close(); assets.delete(id); }
   }
+  // What the last look for a subject came to, kept with the frame it was about, so that Behind subject goes
+  // on saying it after the toast is gone: still looking, nobody there, nothing where you clicked, the
+  // model could not run, or the frame is new and the subject was in the last one. It is not part of the
+  // design: it is gone with the frame, and a found subject always counts for more.
+  function subjectNote() { return state.frameId && state.subjectNote?.frame === state.frameId ? state.subjectNote : null; }
+  function noteSubject(frameId, kind, text) {
+    if (frameId !== state.frameId) return;   // news of a frame that is no longer up
+    state.subjectNote = { frame: frameId, kind, text };
+    const l = current();
+    if (l && isText(l)) syncBehind(l);
+  }
   // False when the frame changed while the model was looking at the old one.
   async function setSubject(maskCanvas, kind, frameId) {
     const c = document.createElement('canvas'); c.width = maskCanvas.width; c.height = maskCanvas.height;
@@ -4965,25 +4992,77 @@
     maskIds.add(asset);
     if (state.frameId !== frameId) { pruneMasks(); return false; }
     state.design.subject = { asset, kind, frame: frameKeys.get(state.bgImage) };
+    state.subjectNote = null;
     refreshAll(); commit(); pruneMasks();
     toast(kind === 'person' ? 'The text now stands behind the person.' : 'The text now stands behind that object.');
     return true;
   }
   async function findSubjectPerson() {
     const frameId = state.frameId;
-    if (state.bgImage) await withPerson($('#subject-person'), state.bgImage, mask => setSubject(mask, 'person', frameId));
+    if (state.bgImage) await withPerson($('#subject-person'), state.bgImage, mask => setSubject(mask, 'person', frameId), (kind, text) => noteSubject(frameId, kind, text));
   }
+  // The frame is the only picture with a subject. A photo that came in as an image layer is not it, however
+  // much of the canvas it covers: the biggest one showing is offered as the frame instead.
+  const pictureForFrame = () => state.design.layers.filter(l => l.type === 'image' && !l.hidden && assets.has(l.asset)).sort((a, b) => b.w * b.h - a.w * a.h)[0] || null;
   function syncBehind(l) {
     const hasFrame = !!state.bgImage, found = subjectMask(state.design, state.bgImage) && state.design.subject.kind;
+    const picture = hasFrame ? null : pictureForFrame(), note = subjectNote();
     $('#behind-toggle').checked = l.behind;
     $('#behind-options').hidden = !l.behind || !hasFrame;
+    $('#behind-noframe').hidden = !l.behind || !picture;
+    if (picture) $('#image-to-frame').title = `Make "${picture.name}" the frame: it fills the canvas behind every layer, and text can go behind its subject`;
     $('#behind-status').hidden = !l.behind;
     $('#subject-person').classList.toggle('active', found === 'person');
     if (state.pick?.target !== 'subject') $('#subject-object').classList.toggle('active', found === 'object');
-    $('#behind-status').textContent = !hasFrame ? 'Load a photo or capture a frame first; until then the text is in front.'
-      : !found ? 'Still in front. Say what the subject is: find the person, or click an object in the photo.'
-      : `Behind the ${found}. All text set behind shares this subject, and it follows the frame's zoom, position and look.`;
+    $('#behind-status').textContent = !hasFrame ? (picture ? 'The picture on the canvas is an image layer, and text can only go behind the subject of the frame. Use the image as the frame, or load a photo or capture a frame; until then the text is in front.'
+        : 'Load a photo or capture a frame first; until then the text is in front.')
+      : note?.kind === 'working' ? note.text
+      : found ? `Behind the ${found}. All text set behind shares this subject, and it follows the frame's zoom, position and look.`
+      : note?.kind === 'none' ? 'No person was found in this frame, so the text is still in front. Click an object instead, or try another frame.'
+      : note?.kind === 'nothing' ? 'Nothing was found where you clicked, so the text is still in front. Click nearer the middle of the object, or find the person.'
+      : note?.kind === 'failed' ? `${note.text} The text is still in front.`
+      : note?.kind === 'replaced' ? (note.was === 'object' ? 'This is a new frame, and the object you clicked was in the last one. Click it again here, or find the person.'
+        : 'This is a new frame, and the subject was found in the last one. Find the person again, or click an object in the photo.')
+      : 'Still in front. Say what the subject is: find the person, or click an object in the photo.';
   }
+  // An image layer becomes the frame: what the layer shows of its picture (its crop, and flipped if it is),
+  // filling the canvas behind everything. One step, so one Ctrl+Z puts the layer back.
+  async function layerToFrame(l) {
+    const a = assets.get(l.asset), D = state.design;
+    if (!a) return false;
+    let blob = a.blob;
+    const c = l.crop, img = a.bitmap;
+    if (c.l || c.t || c.r || c.b || l.flipX || l.flipY) {
+      // As drawImageLayer does it: a flipped image is cropped as seen.
+      const cl = l.flipX ? c.r : c.l, cr = l.flipX ? c.l : c.r, ct = l.flipY ? c.b : c.t, cb = l.flipY ? c.t : c.b;
+      const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(img.width * (1 - cl - cr))); cv.height = Math.max(1, Math.round(img.height * (1 - ct - cb)));
+      const x = cv.getContext('2d');
+      x.translate(l.flipX ? cv.width : 0, l.flipY ? cv.height : 0); x.scale(l.flipX ? -1 : 1, l.flipY ? -1 : 1);
+      x.drawImage(img, img.width * cl, img.height * ct, img.width * (1 - cl - cr), img.height * (1 - ct - cb), 0, 0, cv.width, cv.height);
+      blob = await new Promise(resolve => cv.toBlob(resolve, 'image/png'));
+    }
+    commit();   // an edit still waiting to be recorded is a step of its own
+    const at = D.layers.indexOf(l), selected = state.selected;
+    if (at < 0 || state.design !== D) return false;
+    D.layers.splice(at, 1);
+    if (selected === l.id) state.selected = null;
+    state.multi.delete(l.id);
+    let set = false;
+    try { set = await setBackgroundBlob(blob, { name: l.name }); } catch {}
+    if (set) { toast(`"${l.name}" is the frame now. Ctrl+Z makes it a layer again.`); return true; }
+    if (state.design === D) { D.layers.splice(at, 0, l); state.selected = selected; refreshAll(); }
+    toast('That image could not be used as the frame.');
+    return false;
+  }
+  $('#image-to-frame').onclick = async e => {
+    const button = e.currentTarget, l = !state.bgImage && pictureForFrame();
+    if (!l) return;
+    button.disabled = true;
+    try {
+      // The button goes away with the missing frame: the keyboard moves on to what comes next.
+      if (await layerToFrame(l) && button.closest('[hidden]')) ($('#behind-options').hidden ? $('#behind-toggle') : $('#subject-person')).focus();
+    } finally { button.disabled = false; }
+  };
   $('#behind-toggle').onchange = async e => {
     const l = current();
     if (!l || !isText(l)) return;
@@ -5024,11 +5103,17 @@
     commit();
     return l;
   }
-  // An image becomes the frame when there is none yet; after that it becomes a layer.
+  // An image becomes the frame when there is none yet; after that it becomes a layer. Whether there are
+  // layers already does not come into it: text or a template first, then the photo, is an ordinary order
+  // to work in, and the photo is the frame all the same.
   async function takeImage(file, onCanvas) {
-    if (onCanvas && (state.bgImage || state.design.layers.length)) {
+    if (onCanvas && state.bgImage) {
       if (await addImageLayer(file, file.name)) toast('Added as an image layer. Drop it on the source panel to use it as the frame instead.');
-    } else loadSourceFile(file);
+      return;
+    }
+    const layers = state.design.layers.length;
+    await loadSourceFile(file);
+    if (onCanvas && layers && state.frameBlob === file) toast('Set as the frame, behind your layers. For a logo or a sticker on top, use + Image.');
   }
   $('#add-image-file').onchange = async e => {
     const file = e.target.files[0]; e.target.value = '';
