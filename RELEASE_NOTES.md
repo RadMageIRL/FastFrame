@@ -1,10 +1,29 @@
-# FastFrame 1.0.0
+# FastFrame 1.0.1
 
-The first public release, 2026-12-23.
+A fix release, 2026-12-25. The first public release was 1.0.0, 2026-12-23.
 
 FastFrame gets a video ready for YouTube in one browser page: pick the frame,
 design the thumbnail, mark the chapters, plan the trim. Your files stay on your
 computer.
+
+## Fixed in 1.0.1
+
+Behind Subject worked in a new design and could stop working when a new
+picture went into a design that was already under way.
+
+- A photo pasted or dropped on the canvas becomes the frame when there is none
+  yet, also with text or a template already there. Before, it became an image
+  layer, and Behind Subject asked for a photo that was plainly on the canvas.
+- Every new photo or captured frame is searched for the person, whatever
+  happened in the frame before it. Before, one frame with nobody in it, or a
+  model that was still working, ended that for the rest of the design.
+- Of two pictures loaded one right after the other, the later one is the frame.
+- The line under Behind Subject says where things stand: looking, nobody found,
+  nothing where you clicked, a model that could not run, a new frame whose
+  object has to be clicked again, or a picture that is an image layer and not
+  the frame. **Use the image as the frame** turns such a layer into the frame.
+
+Designs saved with 1.0.0 open unchanged.
 
 ## Use it
 
@@ -13,8 +32,8 @@ computer.
   `index.html`. The first cutout then asks you to pick the model files from its
   `assets/models` folder.
 
-Source: <https://github.com/RadMageIRL/FastFrame>, tag `v1.0.0`. The page is
-its own complete source: there is no build step.
+Source: <https://github.com/RadMageIRL/FastFrame>. The page is its own
+complete source: there is no build step.
 
 ## What it does
 
@@ -25,7 +44,7 @@ its own complete source: there is no build step.
 - **Frames from your video.** Scrub, step one frame at a time, or start from
   suggested shots, and try your design on all of them at once.
 - **Behind Subject.** The title passes behind the person in the picture, or
-  behind an object you click.
+  behind an object you click, and goes on doing so when you change the picture.
 - **Templates.** Eleven complete layouts, shown on your own frame first.
 - **Previews at YouTube's sizes.** Desktop and phone cards with the duration
   badge, and notes on text that is covered, cut off, small or low in contrast.
@@ -77,6 +96,8 @@ covered by [TRADEMARKS.md](TRADEMARKS.md).
 - The subject models are small. Expect rough edges with groups, glass, things
   held in a hand, and colors close to the background. There is no brush to
   correct them.
+- Only the frame has a subject. A picture pasted or dropped on the canvas while
+  a frame is up is an image layer, and text does not go behind what is in it.
 - Readability notes measure size, position and brightness. They do not judge a
   design, and FastFrame cannot tell which variant people will click.
 - YouTube changes its layout. The preview sizes were measured in December 2026.
